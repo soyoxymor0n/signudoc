@@ -1,6 +1,11 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 
+import {
+  BUSINESS_DISCLOSURE,
+  readRequester,
+  type Requester,
+} from "./requester.ts";
 import { type Branding } from "./branding.ts";
 import { removeUnclaimedEnvelopeCertificates } from "./certificate-cleanup.ts";
 import {
@@ -254,6 +259,9 @@ type ResolvedSigningContext = {
   envelope: ReturnType<typeof envelopeRecordSchema.parse>;
   fields: Array<ReturnType<typeof fieldRecordSchema.parse>>;
   pages: Array<ReturnType<typeof envelopePageSchema.parse>>;
+  /** Local patch: who signers are shown: the requester, else the sender. */
+  from: SenderRow;
+  requester: Requester | null;
   sender: SenderRow;
   signer: ReturnType<typeof signerRecordSchema.parse>;
   signers: Array<ReturnType<typeof signerRecordSchema.parse>>;
@@ -553,6 +561,7 @@ function buildCompletionSignerEmail(input: {
     subject,
     template: "completion_notification" as const,
     textBody: legalFooter.textBody,
+    replyTo: input.branding.requester?.email,
     to: input.signerEmail,
   };
 }
@@ -1283,6 +1292,7 @@ async function sendCompletionEmails(input: {
   emailService: EmailService;
   envelopeId: string;
   envelopeTitle: string;
+  requester?: Requester | null;
   sender: SenderRow;
   signers: Array<ReturnType<typeof signerRecordSchema.parse>>;
 }) {
@@ -1305,9 +1315,10 @@ async function sendCompletionEmails(input: {
     attachments,
     input.emailService.maxAttachmentBytes,
   );
-  const senderName = normalizeSenderName(input.sender);
+  const requester = input.requester ?? null;
+  const senderName = normalizeSenderName(requester ?? input.sender);
   const issuedAt = Math.floor(Date.now() / 1000);
-  const branding = await getBranding();
+  const branding = { ...(await getBranding()), requester };
   // Signers first, then the people who only get a copy: the place in this
   // list is part of each message's idempotency key.
   const recipients = [
@@ -1375,11 +1386,11 @@ async function sendCompletionEmails(input: {
   const messages = [
     {
       message: buildCompletionSenderEmail({
-        branding,
+        branding: { ...branding, requester: null },
         envelopeId: input.envelopeId,
         envelopeTitle: input.envelopeTitle,
         senderEmail: input.sender.email,
-        senderName,
+        senderName: normalizeSenderName(input.sender),
       }),
       signerId: null,
     },
@@ -1461,7 +1472,7 @@ async function assertSignerChecksPassed(
       maskedEmail: maskEmailAddress(context.signer.email),
       pending,
       required,
-      senderName: normalizeSenderName(context.sender),
+      senderName: normalizeSenderName(context.from),
     });
   }
 
@@ -1891,14 +1902,17 @@ async function readSignerDisclosure(
   // Read fresh, not from the short settings cache, so the words and the
   // support address in them are the ones saved right now.
   const settings = resolveSettings(await readStoredSettings(database));
-  const customDisclosure = normalizeCustomDisclosure(
-    settings.consentDisclosure,
-  );
+  const customDisclosure =
+    normalizeCustomDisclosure(settings.consentDisclosure) ??
+    (context.requester ? BUSINESS_DISCLOSURE : null);
 
   const sections = buildDisclosureSections(
     {
-      contactAddress: settings.supportAddress ?? context.sender.email,
-      senderName: normalizeSenderName(context.sender),
+      contactAddress:
+        context.requester?.email ??
+        settings.supportAddress ??
+        context.sender.email,
+      senderName: normalizeSenderName(context.from),
     },
     customDisclosure,
   );
@@ -2139,7 +2153,11 @@ async function resolveSigningContext(
     throw new SigningAccessError("expired");
   }
 
+  const requester = await readRequester(envelopeRow.id, database);
+
   return {
+    from: requester ?? sender,
+    requester,
     envelope: mapEnvelopeRow(envelopeRow),
     fields: (await listFieldRows(envelopeRow.id, database)).map(mapFieldRow),
     pages: (await listPageRows(envelopeRow.id, database)).map(mapPageRow),
@@ -2275,7 +2293,7 @@ export async function getSigningPayloadForToken(
             startUrl: `/api/signing/${encodeURIComponent(token)}/provider/start`,
           }
         : null,
-    senderName: normalizeSenderName(context.sender),
+    senderName: normalizeSenderName(context.from),
     signer: {
       email: context.signer.email,
       id: context.signer.id,
@@ -3232,12 +3250,15 @@ async function submitSigningOnce(
         try {
           const delivery = await emailService.send(
             buildSigningInvitationEmail({
-              branding: await getBranding(),
+              branding: {
+                ...(await getBranding()),
+                requester: context.requester,
+              },
               envelopeTitle: context.envelope.title,
               expiresAt: nextSignerDeadline,
               role: nextSignerDelivery.role,
               part11: Boolean(context.envelope.part11),
-              senderName: normalizeSenderName(context.sender),
+              senderName: normalizeSenderName(context.from),
               sharedAddress: sharingEmail.has(nextSignerDelivery.id),
               signerEmail: nextSignerDelivery.email,
               signerName: nextSignerDelivery.name,
@@ -3556,6 +3577,7 @@ async function submitSigningOnce(
         emailService,
         envelopeId: context.envelope.id,
         envelopeTitle: context.envelope.title,
+        requester: context.requester,
         sender: context.sender,
         signers: completedSigners,
       });

@@ -1,7 +1,10 @@
 import { type Branding } from "../branding.ts";
 import { formatDeadline } from "../envelope-deadline.ts";
 import { escapeHtml } from "../utils/html.ts";
-import { withUserEmailLegalFooter } from "./email-legal-footer.ts";
+import {
+  actionButton,
+  withUserEmailLegalFooter,
+} from "./email-legal-footer.ts";
 import { type TransactionalEmailMessage } from "./email.ts";
 
 type SigningInvitationEmailInput = {
@@ -128,7 +131,7 @@ export function buildSigningInvitationEmail(
   const htmlBody = [
     `<p>Hi ${escapeHtml(input.signerName)},</p>`,
     `<p>${escapeHtml(input.senderName)} sent you &ldquo;${escapeHtml(input.envelopeTitle)}&rdquo; through ${escapeHtml(productName)}.</p>`,
-    `<p><a href="${escapeHtml(input.signingUrl)}">${escapeHtml(action.linkText)}</a></p>`,
+    actionButton(input.signingUrl, action.linkText, input.branding),
     sharedAddressLine ? `<p>${escapeHtml(sharedAddressLine)}</p>` : "",
     deadlineLine ? `<p>${escapeHtml(deadlineLine)}</p>` : "",
     `<p>${escapeHtml(accountLine)}</p>`,
@@ -145,6 +148,7 @@ export function buildSigningInvitationEmail(
   return {
     htmlBody: legalFooter.htmlBody,
     subject,
+    replyTo: input.branding.requester?.email,
     template: "signing_invitation",
     textBody: legalFooter.textBody,
     to: input.signerEmail,

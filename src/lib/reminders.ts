@@ -1,4 +1,5 @@
 import { type Branding } from "./branding.ts";
+import { readRequester } from "./requester.ts";
 import {
   formatDeadline,
   isEnvelopeExpired,
@@ -38,7 +39,10 @@ import {
 } from "./services/signing-invitation-email.ts";
 import { findSignersSharingEmailOrNone } from "./signers-sharing-email.ts";
 import { isEmbeddedEnvelope } from "./embedding.ts";
-import { withUserEmailLegalFooter } from "./services/email-legal-footer.ts";
+import {
+  actionButton,
+  withUserEmailLegalFooter,
+} from "./services/email-legal-footer.ts";
 import {
   formatReminderAvailableAt,
   getManualNudgeAvailableAt,
@@ -304,7 +308,7 @@ function buildReminderEmail(input: {
   const htmlBody = [
     `<p>Hi ${escapeHtml(input.signerName)},</p>`,
     `<p>${escapeHtml(introLine)}</p>`,
-    `<p><a href="${escapeHtml(input.signingUrl)}">${escapeHtml(action.linkText)}</a></p>`,
+    actionButton(input.signingUrl, action.linkText, input.branding),
     sharedAddressLine ? `<p>${escapeHtml(sharedAddressLine)}</p>` : "",
     deadlineLine ? `<p>${escapeHtml(deadlineLine)}</p>` : "",
     `<p>${escapeHtml(accountLine)}</p>`,
@@ -325,6 +329,7 @@ function buildReminderEmail(input: {
       ? ("automatic_reminder" as const)
       : ("manual_nudge" as const),
     textBody: legalFooter.textBody,
+    replyTo: input.branding.requester?.email,
     to: input.signerEmail,
   };
 }
@@ -607,16 +612,18 @@ async function deliverReminder(
       database,
     );
 
+    const requester = await readRequester(persisted.envelopeId, database);
+
     reminderMessageId = (
       await emailService.send(
         buildReminderEmail({
-          branding: await getBranding(),
+          branding: { ...(await getBranding()), requester },
           envelopeId: persisted.envelopeId,
           envelopeTitle: persisted.envelopeTitle,
           expiresAt: persisted.envelopeExpiresAt,
           kind,
           part11: persisted.envelopePart11,
-          senderName: persisted.senderName,
+          senderName: requester?.name ?? persisted.senderName,
           sharedAddress: sharingEmail.has(persisted.signerId),
           signerEmail: persisted.signerEmail,
           signerName: persisted.signerName,

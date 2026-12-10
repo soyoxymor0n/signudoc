@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { type Branding } from "./branding.ts";
+import { readRequester } from "./requester.ts";
 import { removeUnclaimedEnvelopeCertificates } from "./certificate-cleanup.ts";
 import {
   type DbExecutor,
@@ -1794,6 +1795,7 @@ function buildVoidNotificationEmail(input: {
     subject,
     template: "void_notification" as const,
     textBody: legalFooter.textBody,
+    replyTo: input.branding.requester?.email,
     to: input.signerEmail,
   };
 }
@@ -3373,9 +3375,11 @@ export async function sendDraftEnvelope(
   // sends that signer a new link.
   const invitationMessageIds = new Map<string, string | undefined>();
   let branding: Branding;
+  const requester = await readRequester(envelopeId, database);
+  const shownSender = requester?.name ?? input.senderName;
 
   try {
-    branding = await getBranding();
+    branding = { ...(await getBranding()), requester };
     invitationMessageIds.set(
       firstSigner.id,
       (
@@ -3386,7 +3390,7 @@ export async function sendDraftEnvelope(
             expiresAt,
             role: firstSigner.role,
             part11,
-            senderName: input.senderName,
+            senderName: shownSender,
             sharedAddress: sharingEmail.has(firstSigner.id),
             signerEmail: firstSigner.email,
             signerName: firstSigner.name,
@@ -3493,7 +3497,7 @@ export async function sendDraftEnvelope(
               expiresAt,
               role: signer.role,
               part11,
-              senderName: input.senderName,
+              senderName: shownSender,
               sharedAddress: sharingEmail.has(signer.id),
               signerEmail: signer.email,
               signerName: signer.name,
@@ -3981,6 +3985,7 @@ export async function correctSentEnvelopeSigner(
     );
 
     if (invitationNeeded && issuedLink) {
+      const requester = await readRequester(envelopeId, database);
       const mailer =
         emailService ??
         createEmailService(
@@ -3991,12 +3996,12 @@ export async function correctSentEnvelopeSigner(
       const invitationMessageId = (
         await mailer.send(
           buildSigningInvitationEmail({
-            branding,
+            branding: { ...branding, requester },
             envelopeTitle: envelope.title,
             expiresAt: envelope.expiresAt,
             role: signer.role === "approver" ? "approver" : "signer",
             part11: envelope.part11,
-            senderName: context.senderName,
+            senderName: requester?.name ?? context.senderName,
             sharedAddress,
             signerEmail: nextEmail,
             signerName: nextName,
@@ -4441,7 +4446,10 @@ async function voidSentEnvelopeOnce(
   });
 
   if (emailService && invitedSigners.length > 0) {
-    const branding = await getBranding().catch(() => null);
+    const requester = await readRequester(envelopeId, database);
+    const branding = await getBranding()
+      .then((value) => ({ ...value, requester }))
+      .catch(() => null);
 
     await Promise.all(
       invitedSigners.map(async (signer) => {
@@ -4457,7 +4465,7 @@ async function voidSentEnvelopeOnce(
               branding,
               envelopeId,
               envelopeTitle: envelope.title,
-              senderName: input.senderName,
+              senderName: requester?.name ?? input.senderName,
               signerEmail: signer.email,
               signerName: signer.name,
               signerSigned: signer.status === "signed",

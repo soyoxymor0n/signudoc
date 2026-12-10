@@ -63,6 +63,17 @@ function buildLogoHeader(branding: Branding, env: EnvSource): string {
   ].join("");
 }
 
+/** Local patch: the one thing the email asks for, as a button. */
+export function actionButton(
+  url: string,
+  label: string,
+  branding: Branding,
+): string {
+  const color = branding.brandColor ?? "#5340d6";
+
+  return `<p style="margin:24px 0;"><a href="${escapeHtml(url)}" style="display:inline-block;background:${escapeHtml(color)};color:#ffffff;text-decoration:none;font-weight:600;padding:12px 24px;border-radius:8px;">${escapeHtml(label)}</a></p>`;
+}
+
 /**
  * Appends the footer every email to a person carries: the install's terms,
  * privacy and contact links, where it has them. On a neutral install the
@@ -85,11 +96,24 @@ export function withUserEmailLegalFooter(
     htmlLines.push(`<a href="${escapeHtml(link.url)}">${link.label}</a>`);
   }
 
+  const { requester } = branding;
+
+  if (requester) {
+    textLines.push(
+      "",
+      `Questions about the document? Contact ${requester.name} at ${requester.email}.`,
+    );
+    htmlLines.push(
+      `Questions about the document? Contact ${escapeHtml(requester.name)} at <a href="mailto:${escapeHtml(requester.email)}">${escapeHtml(requester.email)}</a>.`,
+    );
+  }
+
   if (!branding.hosted) {
     if (branding.supportAddress) {
-      textLines.push("", `Questions? Contact ${branding.supportAddress}.`);
+      const help = requester ? "Problems with the signing page?" : "Questions?";
+      textLines.push("", `${help} Contact ${branding.supportAddress}.`);
       htmlLines.push(
-        `Questions? Contact <a href="mailto:${escapeHtml(branding.supportAddress)}">${escapeHtml(branding.supportAddress)}</a>.`,
+        `${help} Contact <a href="mailto:${escapeHtml(branding.supportAddress)}">${escapeHtml(branding.supportAddress)}</a>.`,
       );
     }
 

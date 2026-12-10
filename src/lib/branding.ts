@@ -46,6 +46,8 @@ export type Branding = {
   /** The organization's name, when one has been set. */
   organizationName: string | null;
   privacyUrl: string | null;
+  /** Local patch: who an app sends for, when the email is about one envelope. */
+  requester?: { email: string; name: string } | null;
   /** The name shown in the header, in page titles and in emails. */
   productName: string;
   /** False when new accounts are not being accepted at all. */

@@ -269,3 +269,25 @@ test("with no disclosure of its own the built-in one is used and no text is kept
 
   assert.equal(consented.rows[0]?.metadata.disclosureText, undefined);
 });
+
+test("an app's requester is who the signer sees, writes to and is offered no paper by", async () => {
+  await setDisclosure(null);
+
+  const { envelopeId, token } = await sentEnvelope();
+
+  await database.query("update envelopes set api_metadata = $1 where id = $2", [
+    {
+      requester_email: "jane@acme.example",
+      requester_name: "Jane Doe",
+    },
+    envelopeId,
+  ]);
+
+  const payload = await getSigningPayloadForToken(token, { database });
+  const words = JSON.stringify(payload.disclosure.sections);
+
+  assert.equal(payload.senderName, "Jane Doe");
+  assert.match(words, /Jane Doe/);
+  assert.match(words, /jane@acme\.example/);
+  assert.doesNotMatch(words, /paper/i);
+});
